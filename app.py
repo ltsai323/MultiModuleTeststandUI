@@ -109,6 +109,7 @@ app.config["SECRET_KEY"] = '7eCZ^6nUxb6hjN5EbLYak&fvt'
 csrf = CSRFProtect(app)
 app.register_blueprint(app_task1.app, url_prefix='/task1')
 app.register_blueprint(app_task2.app, url_prefix='/task2')
+csrf.exempt(app_task2.cycle_tick)
 app.register_blueprint(app_task3.app, url_prefix='/task3')
 app.register_blueprint(app_task4.app, url_prefix='/task4')
 app.register_blueprint(app_task5.app, url_prefix='/task5')

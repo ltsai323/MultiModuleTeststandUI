@@ -22,6 +22,9 @@ latest_running_logs = deque(maxlen=8)
 logs_lock = threading.Lock()
 ### HTTP status codes https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status
 
+current_cycle_count = 0
+cycle_count_lock = threading.Lock()
+
 JOBMODE = 'task2' # IV scan
 
 dirDAQresult = ''
@@ -263,6 +266,7 @@ def run_command(cmd: str, jobID):
     process = subprocess.Popen(
         cmd,
         shell=True,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -472,7 +476,10 @@ def Configure():
     ### fill_batchname
     batchname, batchname_message = judgeBatchName_task2(forced_batchname=form.forcedBATCH.data)
     shared_state.SetConfig('batch', batchname)
-
+    
+    global current_cycle_count
+    with cycle_count_lock:
+        current_cycle_count = 0
 
 
 
@@ -617,6 +624,37 @@ def Destroy():
         current_app.logger.debug(f'[ServerAction][{CMD_ID}] Current status is {shared_state.server_status}. reject "{CMD_ID}" command')
     return '', 204
 
+@app.route('/cycle_tick', methods=['POST'])
+def cycle_tick():                                                         
+    global current_cycle_count
+    json_data = request.get_json(silent=True) or {}
+    batch_name = json_data.get('batch_name')
+    reported = json_data.get('completed_cycles')
+
+    if not batch_name or batch_name != shared_state.ReadConfig('batch'):
+        return jsonify({'status': 'error', 'message': 'batch_name does not match the active task2 batch'}), 409
+
+    if HGCDB_access.is_invalid():
+        return jsonify({'status': 'error', 'message': 'DB not configured'}), 503
+
+    with cycle_count_lock:
+        if isinstance(reported, int):
+            current_cycle_count = max(current_cycle_count, reported)
+        else:
+            current_cycle_count += 1
+        count_to_write = current_cycle_count
+
+    with psycopg2.connect(**HGCDB_access.get_connect_args()) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                    'UPDATE public.mmts_batch_logging SET cycle_count = %s WHERE batch_name = %s',
+                    (count_to_write, batch_name))
+            if cursor.rowcount == 0:
+                current_app.logger.warning(f'[cycle_tick] no mmts_batch_logging row yet for batch "{batch_name}"')
+            connection.commit()
+
+    return jsonify({'status': 'ok', 'current_cycle': count_to_write}), 200
+
 ### asdf deleted?
 @app.route('/status')
 def status():
@@ -629,8 +667,7 @@ def status():
     
     ### if something updated, list all sub directories as list. Or return empty list
     daq_result_dirs = [ subdir for subdir in os.listdir(dirDAQresult) if os.path.isdir(f'{dirDAQresult}/{subdir}') ] if hasupdate else []
-    return jsonify( {'status':shared_state.server_status, 'jobmode': shared_state.jobmode, 'DAQres': daq_result_dirs} )
-
+    return jsonify( {'status':shared_state.server_status, 'jobmode': shared_state.jobmode, 'DAQres': daq_result_dirs, 'current_cycle': current_cycle_count} ) 
 
 @app.route('/main.html')
 def main():

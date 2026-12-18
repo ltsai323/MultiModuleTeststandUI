@@ -29,7 +29,7 @@ maxVOLTAGE ?= 500
 batch ?= ""
 iteration ?= "testing"
 inspector ?= "def_user"
-cycleCOUNT ?= 0
+cycleCOUNT ?= 
 
 IVscan_%:
 	@moduleID="$($(addprefix moduleID,$*))"; if [ "$${moduleID}" == "" ]; then echo [SkipModule] $(addprefix moduleID,$*) received empty, skip; fi
